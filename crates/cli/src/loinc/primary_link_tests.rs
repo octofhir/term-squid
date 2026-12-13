@@ -619,10 +619,14 @@ async fn loinc_primary_link_downgrade_preserves_legacy_and_refuses_loaded_or_raw
             .unwrap(),
         1
     );
-    let raw: bool = sqlx::query_scalar("SELECT to_regclass('loinc_primary_links') IS NOT NULL")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    // CI also migrates public, which follows the test schema on search_path.
+    // An unqualified lookup would find that table after a successful downgrade.
+    let raw: bool = sqlx::query_scalar(
+        "SELECT to_regclass(format('%I.loinc_primary_links', current_schema())) IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     assert!(!raw);
     let columns:i64=sqlx::query_scalar("SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='loinc_releases' AND column_name IN ('primary_links_loaded','primary_link_source')").fetch_one(&pool).await.unwrap();
     assert_eq!(columns, 0);
