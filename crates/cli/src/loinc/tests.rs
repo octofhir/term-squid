@@ -211,11 +211,11 @@ async fn loinc_import_preserves_raw_fields_lifecycle_types_versions_and_provenan
         .unwrap()
         .iter()
         .all(|p| p["code"] != "COMPONENT"));
-    for index in 0..4 {
+    for (index, row) in fixture.rows.iter().enumerate() {
         let code = format!("{}-1", 1000 + index);
         let projected: (String, String, sqlx::types::Json<Value>) = sqlx::query_as("SELECT display,definition,properties FROM concepts WHERE code_system_id=$1 AND code=$2").bind(id).bind(&code).fetch_one(&pool).await.unwrap();
-        assert_eq!(projected.0, fixture.rows[index][11]);
-        assert_eq!(projected.1, fixture.rows[index][13]);
+        assert_eq!(projected.0, row[11]);
+        assert_eq!(projected.1, row[13]);
         let properties = projected.2.as_array().unwrap();
         assert_eq!(
             properties
@@ -251,7 +251,7 @@ async fn loinc_import_preserves_raw_fields_lifecycle_types_versions_and_provenan
         .fetch_one(&pool)
         .await
         .unwrap();
-        for (column, value) in COLUMNS.iter().zip(&fixture.rows[index]) {
+        for (column, value) in COLUMNS.iter().zip(row) {
             assert_eq!(fields[*column], *value);
         }
     }
