@@ -308,6 +308,43 @@ fn prepared_index_preserves_case_policy() {
 }
 
 #[test]
+fn r4_inactive_filters_include_retired_codes_but_exists_checks_explicit_flags() {
+    let source = json!({"url":"urn:codes","content":"complete","property":[
+        {"code":"life","uri":"http://hl7.org/fhir/concept-properties#status","type":"code"},
+        {"code":"disabled","uri":"http://hl7.org/fhir/concept-properties#inactive","type":"boolean"}
+    ],"concept":[
+        {"code":"active"},
+        {"code":"disabled","property":[{"code":"disabled","valueBoolean":true}]},
+        {"code":"retired","property":[{"code":"life","valueCode":"retired"}]}
+    ]});
+    let prepared = PreparedSystem::prepare_for_r4(serde_json::from_value(source).unwrap()).unwrap();
+    let mut s = Snapshot::default();
+    s.systems.insert(canonical("urn:codes"), prepared);
+    for (op, value, expected) in [
+        ("=", "true", vec!["disabled", "retired"]),
+        ("=", "false", vec!["active"]),
+        ("in", "true", vec!["disabled", "retired"]),
+        ("not-in", "true", vec!["active"]),
+        ("exists", "true", vec!["disabled"]),
+    ] {
+        s.value_sets.insert(
+            canonical("urn:set"),
+            serde_json::from_value(json!({"include":[{"system":"urn:codes","filter":[
+                {"property":"disabled","op":op,"value":value}
+            ]}]}))
+            .unwrap(),
+        );
+        let plan = PreparedValueSet::prepare(&s, &canonical("urn:set")).unwrap();
+        assert_eq!(
+            plan.find("urn:codes", None, "retired").is_some(),
+            expected.contains(&"retired"),
+            "{op} {value}"
+        );
+        assert_eq!(codes(&s), expected, "{op} {value}");
+    }
+}
+
+#[test]
 fn declared_r4_status_policy_filters_retired_without_guessing_custom_lifecycles() {
     let source = json!({"url":"urn:status","content":"complete","property":[{"code":"status","uri":"http://hl7.org/fhir/concept-properties#status"}],"concept":[
         {"code":"active","property":[{"code":"status","valueCode":"active"}]},

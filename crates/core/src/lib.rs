@@ -469,6 +469,17 @@ impl PreparedSystem {
                     == Some(true)
         })
     }
+    fn is_inactive(&self, concept: &Concept) -> bool {
+        self.boolean_property(concept, "inactive")
+            || concept.property.iter().any(|property| {
+                self.property_meaning(&property.code) == Some("status")
+                    && property
+                        .value
+                        .get("valueCode")
+                        .and_then(serde_json::Value::as_str)
+                        == Some("retired")
+            })
+    }
     pub fn ancestor_depths(&self, code: &str) -> Result<BTreeMap<String, usize>> {
         self.ancestor_depths_work(code, &mut 0)
     }
@@ -858,15 +869,6 @@ impl Snapshot {
                 if !matches {
                     continue;
                 }
-                let inactive = system.boolean_property(concept, "inactive")
-                    || concept.property.iter().any(|property| {
-                        system.property_meaning(&property.code) == Some("status")
-                            && property
-                                .value
-                                .get("valueCode")
-                                .and_then(serde_json::Value::as_str)
-                                == Some("retired")
-                    });
                 let member = Member {
                     system: system.canonical.url.clone(),
                     case_sensitive: system.case_sensitive,
@@ -876,7 +878,7 @@ impl Snapshot {
                         .get(&normalize(code))
                         .and_then(|d| (*d).cloned())
                         .or_else(|| concept.display.clone()),
-                    inactive,
+                    inactive: system.is_inactive(concept),
                     abstract_code: system.boolean_property(concept, "notSelectable")
                         || system.boolean_property(concept, "abstract"),
                 };

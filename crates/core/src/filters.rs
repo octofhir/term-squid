@@ -256,14 +256,18 @@ impl<'a> CompiledFilter<'a> {
             .iter()
             .filter(|property| property.code == filter.property)
             .collect::<Vec<_>>();
-        let default_false = system.r4_semantics
-            && values.is_empty()
-            && matches!(
-                system.property_meaning(&filter.property),
-                Some("inactive" | "notSelectable" | "abstract")
-            );
+        // R4 scalar comparisons use the effective flag. `exists` still tests the source data.
+        let implicit = if system.r4_semantics && values.is_empty() {
+            match system.property_meaning(&filter.property) {
+                Some("inactive") if system.is_inactive(concept) => Some("true"),
+                Some("inactive" | "notSelectable" | "abstract") => Some("false"),
+                _ => None,
+            }
+        } else {
+            None
+        };
         match filter.op.as_str() {
-            "=" if default_false => Ok(filter.value == "false"),
+            "=" if implicit.is_some() => Ok(implicit == Some(filter.value.as_str())),
             "=" if code => Ok(self
                 .codes
                 .as_ref()
@@ -296,8 +300,8 @@ impl<'a> CompiledFilter<'a> {
             "in" | "not-in" => {
                 let mut matched = false;
                 for expected in filter.value.split(',') {
-                    if default_false {
-                        matched |= expected == "false";
+                    if let Some(value) = implicit {
+                        matched |= expected == value;
                     } else {
                         for property in &values {
                             matched |= equality_matches(property, expected)?;
