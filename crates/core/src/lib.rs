@@ -413,6 +413,18 @@ impl PreparedSystem {
                 "Shared composition requires an R4 prepared source".into(),
             ));
         }
+        self.require_composition()
+    }
+
+    fn matches_reference(&self, key: &Canonical) -> bool {
+        key.url == self.canonical.url
+            && key
+                .version
+                .as_ref()
+                .is_none_or(|version| Some(version) == self.canonical.version.as_ref())
+    }
+
+    fn require_composition(&self) -> Result<()> {
         if self.content_mode != "complete" && !self.explicit_projection {
             return Err(Error(format!(
                 "CodeSystem {} has unsupported content mode {}",
@@ -700,13 +712,7 @@ impl Snapshot {
                 .map(|s| s.concepts.len())
                 .sum::<usize>();
             for (key, system) in shared {
-                if self.systems.contains_key(key)
-                    || key.url != system.canonical.url
-                    || key
-                        .version
-                        .as_ref()
-                        .is_some_and(|version| Some(version) != system.canonical.version.as_ref())
-                {
+                if self.systems.contains_key(key) || !system.matches_reference(key) {
                     return Err(Error("Conflicting shared CodeSystem identity".into()));
                 }
                 concepts = concepts.saturating_add(system.concepts.len());
@@ -816,11 +822,21 @@ impl Snapshot {
         let mut result: Option<Members> = None;
         if let Some(system) = &selection.system {
             let canonical = Canonical::parse(system, selection.version.as_deref())?;
-            let system = self
-                .systems
-                .get(&canonical)
-                .or_else(|| shared.get(&canonical).map(Arc::as_ref))
-                .ok_or_else(|| Error(format!("Unresolved CodeSystem {}", canonical.url)))?;
+            let system = if let Some(owned) = self.systems.get(&canonical) {
+                // Public snapshots may contain sources prepared for lookup only.
+                // Check each selected source, including imported and excluded clauses.
+                if !owned.matches_reference(&canonical) {
+                    return Err(Error("Conflicting owned CodeSystem identity".into()));
+                }
+                owned.require_composition()?;
+                owned
+            } else {
+                // Shared systems were admitted once at the expansion boundary.
+                shared
+                    .get(&canonical)
+                    .map(Arc::as_ref)
+                    .ok_or_else(|| Error(format!("Unresolved CodeSystem {}", canonical.url)))?
+            };
             if system.explicit_projection
                 && (selection.concept.is_empty() || !selection.filter.is_empty())
             {

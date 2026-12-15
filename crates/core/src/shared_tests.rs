@@ -215,3 +215,71 @@ fn shared_source_views_keep_aggregate_resource_and_concept_admission() {
         .to_string()
         .contains("concept limit"));
 }
+
+#[test]
+fn owned_lookup_sources_cannot_bypass_composition_checks_through_an_import() {
+    let key = Canonical::parse("urn:shared", None).unwrap();
+    let root = Canonical::parse("urn:root", None).unwrap();
+    let system = json!({
+        "url":"urn:shared","version":"1","content":"complete",
+        "property":[{"code":"life","uri":"http://hl7.org/fhir/concept-properties#status","type":"code"}],
+        "concept":[{"code":"active"},{"code":"old","property":[{"code":"life","valueCode":"retired"}]}]
+    });
+    for mode in ["complete", "fragment", "conflict", "opaque"] {
+        let mut value = system.clone();
+        match mode {
+            "fragment" => value["content"] = json!("fragment"),
+            "conflict" => value["concept"][1]["property"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"code":"inactive","valueBoolean":false})),
+            "opaque" => value["concept"][1]["property"][0]["valueCode"] = json!("unknown-state"),
+            _ => {}
+        }
+        let prepared =
+            PreparedSystem::prepare_for_r4_source(serde_json::from_value(value.clone()).unwrap())
+                .unwrap();
+        assert!(prepared.concept("old").is_some());
+        let mut state = Snapshot::default();
+        state.value_sets.insert(
+            root.clone(),
+            serde_json::from_value(
+                json!({"inactive":false,"include":[{"valueSet":["urn:import"]}]}),
+            )
+            .unwrap(),
+        );
+        state.value_sets.insert(
+            Canonical::parse("urn:import", None).unwrap(),
+            serde_json::from_value(json!({"include":[{"system":"urn:shared"}]})).unwrap(),
+        );
+        state.systems.insert(key.clone(), prepared);
+        let plan = PreparedValueSet::prepare(&state, &root);
+        match PreparedSystem::prepare_for_r4(serde_json::from_value(value).unwrap()) {
+            Ok(_) => assert_eq!(
+                plan.unwrap()
+                    .values()
+                    .map(|m| m.code.as_str())
+                    .collect::<Vec<_>>(),
+                ["active"]
+            ),
+            Err(err) => assert_eq!(plan.err().map(|e| e.0), Some(err.0), "{mode}"),
+        }
+    }
+}
+
+#[test]
+fn owned_sources_cannot_satisfy_a_different_system_or_version() {
+    for (url, version) in [("urn:other", "1"), ("urn:shared", "2")] {
+        let mut state = Snapshot::default();
+        let root = Canonical::parse("urn:set", None).unwrap();
+        state.value_sets.insert(
+            root.clone(),
+            serde_json::from_value(json!({"include":[{"system":url,"version":version}]})).unwrap(),
+        );
+        state.systems.insert(
+            Canonical::parse(url, Some(version)).unwrap(),
+            PreparedSystem::prepare_for_r4(serde_json::from_value(source()).unwrap()).unwrap(),
+        );
+        assert!(state.expand(&root).is_err(), "{url}|{version}");
+    }
+}
