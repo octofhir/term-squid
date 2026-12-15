@@ -13,8 +13,19 @@ struct CodingFilter<'a> {
 
 impl<'a> CodingFilter<'a> {
     fn parse(value: &'a str) -> Result<Self> {
-        let invalid = || Error("Coding equality expects system#code or system|version#code".into());
-        let (reference, code) = value.split_once('#').ok_or_else(invalid)?;
+        let invalid = || {
+            Error("Coding equality expects system#code, system|version#code or system|code".into())
+        };
+        // R4 also uses system|code (e.g. the HL7 fr-regulee-finess case).
+        // A pipe before a hash still introduces a business version.
+        let (reference, code) = value
+            .split_once('#')
+            .or_else(|| {
+                value
+                    .split_once('|')
+                    .filter(|(_, code)| !code.contains('|'))
+            })
+            .ok_or_else(invalid)?;
         if reference.chars().any(char::is_whitespace)
             || code
                 .split(' ')

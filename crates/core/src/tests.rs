@@ -779,6 +779,9 @@ fn coding_filter_matches_a_single_typed_property_including_its_version() {
     ]));
     for (value, expected) in [
         ("urn:base#X", vec!["a", "b", "c"]),
+        ("urn:base|X", vec!["a", "b", "c"]),
+        ("urn:other|X", vec!["a"]),
+        ("urn:base|x", vec!["d"]),
         ("urn:base|1#X", vec!["a"]),
         ("urn:base|2#X", vec!["c"]),
         ("urn:base#x", vec!["d"]),
@@ -801,6 +804,10 @@ fn coding_filter_checks_syntax_before_iterating_concepts() {
         "#X",
         "urn:base#",
         "urn:base|#X",
+        "|X",
+        "urn:base|",
+        "urn:base|1|X",
+        "urn:base| X",
         "urn:base|a|b#X",
         "urn:base# X",
         "urn:base#X  Y",
