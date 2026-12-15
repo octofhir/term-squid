@@ -160,7 +160,7 @@ fn shared_source_views_reject_duplicate_identity_and_preserve_grammar_projection
     assert!(!shared.values().next().unwrap().code_index().complete());
 }
 #[test]
-fn shared_source_views_keep_aggregate_resource_and_concept_admission() {
+fn shared_and_owned_views_keep_aggregate_resource_and_concept_admission() {
     let mut snapshot = Snapshot::default();
     let root = Canonical::parse("urn:set", None).unwrap();
     snapshot.value_sets.insert(
@@ -183,9 +183,9 @@ fn shared_source_views_keep_aggregate_resource_and_concept_admission() {
         .unwrap_err()
         .to_string()
         .contains("resource limit"));
-    let definition = CodeSystem {
+    let definition = |edition: &str| CodeSystem {
         url: "urn:shared".into(),
-        version: Some("1".into()),
+        version: Some(edition.into()),
         content: "complete".into(),
         case_sensitive: Some(true),
         hierarchy_meaning: None,
@@ -201,7 +201,7 @@ fn shared_source_views_keep_aggregate_resource_and_concept_admission() {
             })
             .collect(),
     };
-    let system = Arc::new(PreparedSystem::prepare_for_r4(definition).unwrap());
+    let system = Arc::new(PreparedSystem::prepare_for_r4(definition("1")).unwrap());
     let shared = SharedSystems::from([
         (
             Canonical::parse("urn:shared", None).unwrap(),
@@ -214,6 +214,60 @@ fn shared_source_views_keep_aggregate_resource_and_concept_admission() {
         .unwrap_err()
         .to_string()
         .contains("concept limit"));
+
+    // Narrow selections do not reduce the number of input concepts.
+    let first = Canonical::parse("urn:shared", Some("1")).unwrap();
+    let first_system = shared[&first].clone();
+    drop(shared);
+    snapshot
+        .systems
+        .insert(first, Arc::try_unwrap(first_system).unwrap());
+    snapshot.systems.insert(
+        Canonical::parse("urn:shared", Some("2")).unwrap(),
+        PreparedSystem::prepare_for_r4(definition("2")).unwrap(),
+    );
+    snapshot.value_sets.insert(
+        root.clone(),
+        serde_json::from_value(json!({
+            "include":[
+                {"system":"urn:shared","version":"1","concept":[{"code":"C0"}]},
+                {"system":"urn:shared","version":"2","concept":[{"code":"C0"}]}
+            ]
+        }))
+        .unwrap(),
+    );
+    assert!(
+        matches!(snapshot.expand(&root),Err(Error(reason)) if reason.contains("concept limit"))
+    );
+}
+
+#[test]
+fn owned_snapshot_counts_the_root_and_every_pinned_source() {
+    let root = Canonical::parse("urn:set", None).unwrap();
+    let mut state = Snapshot::default();
+    let mut include = Vec::new();
+    for n in 1..=MAX_RESOURCES {
+        let version = n.to_string();
+        let mut resource = source();
+        resource["version"] = json!(version);
+        state.systems.insert(
+            Canonical::parse("urn:shared", Some(&version)).unwrap(),
+            PreparedSystem::prepare_for_r4(serde_json::from_value(resource).unwrap()).unwrap(),
+        );
+        include.push(json!({"system":"urn:shared","version":version}));
+        if n == MAX_RESOURCES - 1 {
+            state.value_sets.insert(
+                root.clone(),
+                serde_json::from_value(json!({"include":include})).unwrap(),
+            );
+            assert_eq!(state.expand(&root).unwrap().len(), 3 * n);
+        }
+    }
+    state.value_sets.insert(
+        root.clone(),
+        serde_json::from_value(json!({"include":include})).unwrap(),
+    );
+    assert!(matches!(state.expand(&root),Err(Error(reason)) if reason.contains("resource limit")));
 }
 
 #[test]

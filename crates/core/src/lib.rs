@@ -687,40 +687,45 @@ impl Evaluation {
     }
 }
 impl Snapshot {
+    /// Expand a request-scoped snapshot. All supplied ValueSets and CodeSystems
+    /// count towards [MAX_RESOURCES], including the root and each pinned edition.
+    /// [MAX_CONCEPTS] bounds both aggregate source concepts and expansion size.
     pub fn expand(&self, canonical: &Canonical) -> Result<Members> {
         self.expand_with_shared(canonical, &SharedSystems::new())
     }
     /// Use unchanged, caller-owned R4 preparations without retaining the shared view.
+    /// The input limits of [Self::expand] apply across both maps together.
     pub fn expand_with_shared(
         &self,
         canonical: &Canonical,
         shared: &SharedSystems,
     ) -> Result<Members> {
-        if !shared.is_empty() {
-            if self
-                .systems
-                .len()
-                .saturating_add(shared.len())
-                .saturating_add(self.value_sets.len())
-                > MAX_RESOURCES
-            {
-                return Err(Error("Shared snapshot resource limit exceeded".into()));
+        // Bound the full input before traversal, even when a filter or exclusion
+        // leaves only a handful of members in the resulting expansion.
+        if self
+            .systems
+            .len()
+            .saturating_add(shared.len())
+            .saturating_add(self.value_sets.len())
+            > MAX_RESOURCES
+        {
+            return Err(Error("Finite snapshot resource limit exceeded".into()));
+        }
+        let concepts = self
+            .systems
+            .values()
+            .chain(shared.values().map(Arc::as_ref))
+            .fold(0usize, |total, system| {
+                total.saturating_add(system.concepts.len())
+            });
+        if concepts > MAX_CONCEPTS {
+            return Err(Error("Finite snapshot concept limit exceeded".into()));
+        }
+        for (key, system) in shared {
+            if self.systems.contains_key(key) || !system.matches_reference(key) {
+                return Err(Error("Conflicting shared CodeSystem identity".into()));
             }
-            let mut concepts = self
-                .systems
-                .values()
-                .map(|s| s.concepts.len())
-                .sum::<usize>();
-            for (key, system) in shared {
-                if self.systems.contains_key(key) || !system.matches_reference(key) {
-                    return Err(Error("Conflicting shared CodeSystem identity".into()));
-                }
-                concepts = concepts.saturating_add(system.concepts.len());
-                if concepts > MAX_CONCEPTS {
-                    return Err(Error("Shared snapshot concept limit exceeded".into()));
-                }
-                system.require_r4_composition()?;
-            }
+            system.require_r4_composition()?;
         }
         self.evaluate(
             canonical,
