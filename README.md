@@ -208,6 +208,14 @@ Requires Bun, k6, Docker Compose and sqlx-cli alongside Rust. The [benchmark gui
 
 The current [R4 requirements matrix](docs/API_REQUIREMENTS.md) separates implemented inputs from unsupported semantics. Lookup and CodeSystem/ValueSet validation accept single POST Coding inputs with checked business versions and instance context; malformed requests return FHIR OperationOutcome. See [examples, limits and evidence](docs/API_CODING_REPORT.md). This does not establish full FHIR conformance.
 
+For finite R4 ValueSets, an equality filter on a property declared as `Coding`
+accepts `system#code` or `system|version#code`. For example,
+`{"property":"related","op":"=","value":"urn:base|2#X"}` requires one
+`valueCoding` with that exact system, version and code. Omit `|2` to match
+any version. The comparison ignores display labels and uses exact code case.
+It does not validate the code against a remote system. Coding lists and
+regular expressions on Coding properties remain unsupported.
+
 ### Security Model
 
 Content is managed through CLI and protected `/admin` imports. The browser accepts one R4 terminology JSON resource or a bounded local R4 FHIR `.tgz` package with atomic all-resource activation; see [package support and limits](docs/PACKAGE_IMPORT_REPORT.md). Resource search/read uses GET. Terminology operations also accept POST Parameters requests; POST does not imply resource creation. Resource CRUD is not exposed.

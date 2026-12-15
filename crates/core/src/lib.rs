@@ -143,7 +143,7 @@ impl PreparedSystem {
     pub fn prepare(system: CodeSystem) -> Result<Self> {
         Self::prepare_inner(system, true, false)
     }
-    /// Enable bounded R4 scalar filters and formal boolean/status property semantics.
+    /// Enable bounded R4 filters, typed Coding equality and formal boolean/status semantics.
     /// Undeclared lifecycle policies, graph aliases and date transitions remain explicit errors.
     pub fn prepare_for_r4(system: CodeSystem) -> Result<Self> {
         Self::prepare_inner(system, true, true)

@@ -736,3 +736,83 @@ fn graph_admission_agrees_with_independent_shortest_paths_on_sparse_dense_and_in
         assert_eq!(result.is_ok(), expected, "seed {seed}: {result:?}");
     }
 }
+
+fn coding_filter_snapshot(concepts: serde_json::Value) -> Snapshot {
+    let source = json!({
+        "url":"urn:typed", "caseSensitive":false, "content":"complete",
+        "property":[{"code":"related","type":"Coding"}], "concept":concepts
+    });
+    let mut state = Snapshot::default();
+    state.systems.insert(
+        canonical("urn:typed"),
+        PreparedSystem::prepare_for_r4(serde_json::from_value(source).unwrap()).unwrap(),
+    );
+    state
+}
+
+fn select_related(state: &mut Snapshot, op: &str, value: &str) -> Result<Vec<String>> {
+    let compose = json!({"include":[{"system":"urn:typed","filter":[
+        {"property":"related","op":op,"value":value}
+    ]}]});
+    state.value_sets.insert(
+        canonical("urn:set"),
+        serde_json::from_value(compose).unwrap(),
+    );
+    Ok(state
+        .expand(&canonical("urn:set"))?
+        .into_values()
+        .map(|member| member.code)
+        .collect())
+}
+
+#[test]
+fn coding_filter_matches_a_single_typed_property_including_its_version() {
+    let mut state = coding_filter_snapshot(json!([
+        {"code":"a","property":[
+            {"code":"related","valueCoding":{"system":"urn:other","version":"2","code":"X"}},
+            {"code":"related","valueCoding":{"system":"urn:base","version":"1","code":"X","display":"Alternative"}},
+            {"code":"related","valueCoding":{"system":"urn:base","version":"2","code":"Y"}}
+        ]},
+        {"code":"b","property":[{"code":"related","valueCoding":{"system":"urn:base","code":"X"}}]},
+        {"code":"c","property":[{"code":"related","valueCoding":{"system":"urn:base","version":"2","code":"X"}}]},
+        {"code":"d","property":[{"code":"related","valueCoding":{"system":"urn:base","code":"x"}}]}
+    ]));
+    for (value, expected) in [
+        ("urn:base#X", vec!["a", "b", "c"]),
+        ("urn:base|1#X", vec!["a"]),
+        ("urn:base|2#X", vec!["c"]),
+        ("urn:base#x", vec!["d"]),
+        ("urn:other|2#X", vec!["a"]),
+        ("urn:base|3#X", vec![]),
+    ] {
+        assert_eq!(
+            select_related(&mut state, "=", value).unwrap(),
+            expected,
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn coding_filter_checks_syntax_before_iterating_concepts() {
+    let mut state = coding_filter_snapshot(json!([]));
+    for value in [
+        "X",
+        "#X",
+        "urn:base#",
+        "urn:base|#X",
+        "urn:base|a|b#X",
+        "urn:base# X",
+        "urn:base#X  Y",
+        "urn:base#X\n",
+        "urn:ba se#X",
+    ] {
+        assert!(select_related(&mut state, "=", value).is_err(), "{value:?}");
+    }
+    for op in ["in", "not-in", "regex"] {
+        assert!(select_related(&mut state, op, "urn:base#X").is_err());
+    }
+    assert!(select_related(&mut state, "=", "urn:base#X Y")
+        .unwrap()
+        .is_empty());
+}

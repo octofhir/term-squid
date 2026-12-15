@@ -1,8 +1,46 @@
 //! Compile bounded R4 filters once per selection; no backtracking expression engine.
-use crate::{equality_matches, Concept, Error, Evaluation, Filter, PreparedSystem, Result};
+use crate::{
+    equality_matches, Canonical, Concept, Error, Evaluation, Filter, PreparedSystem, Result,
+};
 use regex_automata::{meta::Regex, util::syntax};
 
+// A Coding property refers to a different system, whose case policy cannot
+// be inferred from the system containing the property.
+struct CodingFilter<'a> {
+    system: Canonical,
+    code: &'a str,
+}
+
+impl<'a> CodingFilter<'a> {
+    fn parse(value: &'a str) -> Result<Self> {
+        let invalid = || Error("Coding equality expects system#code or system|version#code".into());
+        let (reference, code) = value.split_once('#').ok_or_else(invalid)?;
+        if reference.chars().any(char::is_whitespace)
+            || code
+                .split(' ')
+                .any(|part| part.is_empty() || part.chars().any(char::is_whitespace))
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            system: Canonical::parse(reference, None)?,
+            code,
+        })
+    }
+
+    fn matches(&self, value: &serde_json::Value) -> bool {
+        value["system"].as_str() == Some(self.system.url.as_str())
+            && value["code"].as_str() == Some(self.code)
+            && self
+                .system
+                .version
+                .as_deref()
+                .is_none_or(|version| value["version"].as_str() == Some(version))
+    }
+}
+
 pub(super) struct CompiledFilter<'a> {
+    coding: Option<CodingFilter<'a>>,
     definition: &'a Filter,
     expression: Option<Regex>,
     ancestors: Option<std::collections::BTreeSet<String>>,
@@ -98,7 +136,17 @@ impl<'a> CompiledFilter<'a> {
                     .map_err(|_| Error("Boolean filters require true or false".into()))?;
             }
         }
-        if matches!(filter.op.as_str(), "=" | "in" | "not-in")
+        let coding = if system.r4_semantics
+            && filter.op == "="
+            && !matches!(filter.property.as_str(), "code" | "concept")
+            && system.property_type(&filter.property) == Some("Coding")
+        {
+            Some(CodingFilter::parse(&filter.value)?)
+        } else {
+            None
+        };
+        if coding.is_none()
+            && matches!(filter.op.as_str(), "=" | "in" | "not-in")
             && system
                 .property_type(&filter.property)
                 .is_some_and(|kind| !matches!(kind, "code" | "string" | "boolean" | "integer"))
@@ -205,6 +253,7 @@ impl<'a> CompiledFilter<'a> {
             None
         };
         Ok(Self {
+            coding,
             definition: filter,
             expression,
             ancestors,
@@ -251,6 +300,22 @@ impl<'a> CompiledFilter<'a> {
             });
         }
         let code = matches!(filter.property.as_str(), "code" | "concept");
+        if let Some(coding) = &self.coding {
+            for property in concept
+                .property
+                .iter()
+                .filter(|p| p.code == filter.property)
+            {
+                let (kind, value) = property.typed_value()?;
+                if kind != "valueCoding" || !value.is_object() {
+                    return Err(Error("Expected a Coding property".into()));
+                }
+                if coding.matches(value) {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
         let values = concept
             .property
             .iter()
