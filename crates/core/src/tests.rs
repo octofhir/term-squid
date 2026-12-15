@@ -823,3 +823,48 @@ fn coding_filter_checks_syntax_before_iterating_concepts() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn r4_flag_exclusions_follow_property_aliases_across_imports() {
+    for meaning in ["notSelectable", "abstract"] {
+        let uri = format!("http://hl7.org/fhir/concept-properties#{meaning}");
+        let source = json!({"url":"urn:flags","content":"complete","property":[
+            {"code":"local","uri":uri,"type":"boolean"},
+            {"code":"alias","uri":uri,"type":"boolean"}
+        ],"concept":[
+            {"code":"ordinary"},
+            {"code":"group","property":[{"code":"local","valueBoolean":true}]},
+            {"code":"other","property":[{"code":"alias","valueBoolean":true}]}
+        ]});
+        let mut state = Snapshot::default();
+        state.systems.insert(
+            canonical("urn:flags"),
+            PreparedSystem::prepare_for_r4(serde_json::from_value(source).unwrap()).unwrap(),
+        );
+        state.value_sets.insert(
+            canonical("urn:set"),
+            serde_json::from_value(json!({
+                "include":[{"system":"urn:flags"}],
+                "exclude":[{"valueSet":["urn:excluded|1"]}]
+            }))
+            .unwrap(),
+        );
+        for (op, value, expected) in [
+            ("=", "true", vec!["ordinary"]),
+            ("in", "true", vec!["ordinary"]),
+            ("not-in", "true", vec!["group", "other"]),
+            ("=", "false", vec!["group", "other"]),
+            ("exists", "true", vec!["group", "ordinary"]),
+        ] {
+            state.value_sets.insert(canonical("urn:excluded|1"), serde_json::from_value(json!({
+                "include":[{"system":"urn:flags","filter":[{"property":"alias","op":op,"value":value}]}]
+            })).unwrap());
+            assert_eq!(codes(&state), expected, "{meaning} {op} {value}");
+            let plan = PreparedValueSet::prepare(&state, &canonical("urn:set")).unwrap();
+            assert_eq!(
+                plan.find("urn:flags", None, "group").is_some(),
+                expected.contains(&"group")
+            );
+        }
+    }
+}

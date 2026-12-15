@@ -333,9 +333,15 @@ impl<'a> CompiledFilter<'a> {
             .filter(|property| property.code == filter.property)
             .collect::<Vec<_>>();
         // R4 scalar comparisons use the effective flag. `exists` still tests the source data.
-        let implicit = if system.r4_semantics && values.is_empty() {
+        let implicit = if system.r4_semantics && values.is_empty() && filter.op != "exists" {
             match system.property_meaning(&filter.property) {
                 Some("inactive") if system.is_inactive(concept) => Some("true"),
+                // A different local property code can declare the same formal flag.
+                Some(meaning @ ("notSelectable" | "abstract"))
+                    if system.boolean_property(concept, meaning) =>
+                {
+                    Some("true")
+                }
                 Some("inactive" | "notSelectable" | "abstract") => Some("false"),
                 _ => None,
             }
